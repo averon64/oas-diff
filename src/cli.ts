@@ -3,7 +3,8 @@ import { writeFile } from 'node:fs/promises';
 
 import { Command, Option } from 'commander';
 
-import { diffPaths } from './diff.ts';
+import { diffPaths, type Change } from './diff.ts';
+import { formatTerminal } from './formatter.ts';
 import { loadSpec } from './load-spec.ts';
 
 interface CliOptions {
@@ -54,10 +55,7 @@ Examples:
         ),
       ]);
 
-      const changes = diffPaths(oldSpec, newSpec);
-
-      // TODO: render the changes as `options.format`. For now, print them as raw JSON.
-      const output = `${JSON.stringify(changes, null, 2)}\n`;
+      const output = render(diffPaths(oldSpec, newSpec), options);
 
       if (options.out === undefined) {
         process.stdout.write(output);
@@ -70,4 +68,25 @@ Examples:
     });
 
   await program.parseAsync(argv);
+}
+
+function render(changes: Change[], options: CliOptions): string {
+  switch (options.format) {
+    case 'terminal':
+      // Never write color codes into an --out file.
+      return formatTerminal(changes, { color: options.out === undefined && stdoutSupportsColor() });
+    case 'markdown':
+      // TODO: add a markdown formatter. Until then, print the raw changes as JSON.
+      return `${JSON.stringify(changes, null, 2)}\n`;
+  }
+}
+
+/**
+ * FORCE_COLOR turns colors on even when stdout is piped. Otherwise colors are used only on a
+ * terminal that supports them; Node's hasColors() also honors NO_COLOR and TERM=dumb.
+ */
+function stdoutSupportsColor(): boolean {
+  const force = process.env.FORCE_COLOR;
+  if (force !== undefined) return force !== '0' && force !== 'false';
+  return process.stdout.isTTY === true && process.stdout.hasColors();
 }
