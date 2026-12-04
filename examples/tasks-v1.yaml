@@ -1,0 +1,149 @@
+# Example "old" spec. tasks-v2.json is the next version of this API. Compared to this
+# file it:
+#   - adds PATCH /tasks/{taskId} and the TaskUpdate schema
+#   - removes GET /users and the User schema
+#   - adds an optional `status` query parameter to GET /tasks
+#   - lowers the `limit` maximum on GET /tasks from 100 to 50
+#   - changes DELETE /tasks/{taskId} to respond 204 instead of 200
+#   - adds the `blocked` task status (and moves the status enum into a TaskStatus schema)
+#   - adds `priority` (required) and `dueDate` to Task, and removes `legacyId`
+#   - adds optional `priority` and `dueDate` to NewTask
+#   - bumps info.version to 2.0.0 and the server URL to /v2
+openapi: 3.0.3
+info:
+  title: Task Tracker API
+  version: 1.0.0
+  description: A small API for managing tasks.
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: List tasks
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: A page of tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+    post:
+      operationId: createTask
+      summary: Create a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewTask'
+      responses:
+        '201':
+          description: The created task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /tasks/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      operationId: getTask
+      summary: Get a task
+      responses:
+        '200':
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteTask
+      summary: Delete a task
+      responses:
+        '200':
+          description: The task was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users:
+    get:
+      operationId: listUsers
+      summary: List users
+      responses:
+        '200':
+          description: All users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+components:
+  parameters:
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request was invalid.
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/error.yaml'
+    NotFound:
+      description: The task does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/error.yaml'
+  schemas:
+    Task:
+      type: object
+      required: [id, title, status]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          maxLength: 200
+        status:
+          type: string
+          enum: [todo, in_progress, done]
+        assigneeId:
+          type: string
+        legacyId:
+          type: integer
+    NewTask:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        assigneeId:
+          type: string
+    User:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string

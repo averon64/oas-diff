@@ -1,0 +1,3 @@
+# Keep LF line endings in the working tree, even on Windows. A CRLF after the
+# shebang in bin/cli.js would break the command on macOS and Linux.
+* text=auto eol=lf

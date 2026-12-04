@@ -1,0 +1,10 @@
+# Shared schema referenced by both example specs via `$ref: './schemas/error.yaml'`.
+type: object
+required: [code, message]
+properties:
+  code:
+    type: string
+    example: not_found
+  message:
+    type: string
+    example: Task 42 does not exist.
