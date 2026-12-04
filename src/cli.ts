@@ -3,8 +3,8 @@ import { writeFile } from 'node:fs/promises';
 
 import { Command, Option } from 'commander';
 
-import { diffPaths } from './diff.js';
-import { loadSpec } from './load-spec.js';
+import { diffPaths } from './diff.ts';
+import { loadSpec } from './load-spec.ts';
 
 interface CliOptions {
   format: 'markdown' | 'terminal';
