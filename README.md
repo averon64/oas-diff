@@ -2,7 +2,7 @@
 
 Compare two [OpenAPI](https://www.openapis.org/) v3 specs (JSON or YAML) and generate a human-readable changelog of what was added, removed, or changed.
 
-> **Status: early development.** oas-diff reports added and removed operations and, for operations in both specs, changes to their parameters and request body properties. Responses and schema details such as types and constraints aren't compared yet. The `terminal` output format is done; `markdown` isn't implemented yet and prints the raw changes as JSON for now.
+> **Status: early development.** oas-diff reports added and removed operations and, for operations in both specs, changes to their parameters and request body properties. Responses and schema details such as types and constraints aren't compared yet.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ oas-diff <old-spec> <new-spec> [options]
 
 | Option | Description |
 | --- | --- |
-| `-f, --format <format>` | Output format: `terminal` (default) or `markdown` (not implemented yet; prints raw JSON) |
+| `-f, --format <format>` | Output format: `terminal` (default) or `markdown` |
 | `-o, --out <file>` | Write the output to a file instead of stdout |
 | `-V, --version` | Print the version |
 | `-h, --help` | Show help |
@@ -65,6 +65,27 @@ Summary: 4 additions, 1 removal, 1 breaking change.
 
 In a terminal the labels are colored too: green for additions, yellow for modifications, and red for removals and anything breaking.
 
+With `--format markdown`, for example `oas-diff examples/tasks-v1.yaml examples/tasks-v2.json --format markdown --out CHANGES.md`, the same comparison produces:
+
+```markdown
+## 🚨 Breaking Changes
+
+- `GET /users`: removed operation "List users" (path removed)
+
+## 🆕 Additions
+
+- `GET /tasks`: parameter `status` (query)
+- `POST /tasks`: property `dueDate` (application/json request body)
+- `POST /tasks`: property `priority` (application/json request body)
+- `PATCH /tasks/{taskId}`: operation "Update a task"
+
+## 🗑️ Removals
+
+- `GET /users`: operation "List users" (path removed)
+```
+
+Breaking changes are listed under 🚨 Breaking Changes and also under their own kind, so a removal appears twice. Sections with nothing in them are left out.
+
 ## Development
 
 ```sh
@@ -79,7 +100,7 @@ node bin/cli.js examples/tasks-v1.yaml examples/tasks-v2.json
 | `src/cli.ts` | Command-line interface: arguments, options, and output |
 | `src/load-spec.ts` | Reads a spec file, parses YAML/JSON, and resolves `$ref`s |
 | `src/diff.ts` | Compares two loaded specs and lists the changes |
-| `src/formatter.ts` | Renders the changes for the terminal |
+| `src/formatter.ts` | Renders the changes as terminal text or Markdown |
 | `test/` | Unit tests, run with Node's built-in test runner |
 | `bin/cli.js` | Executable entry point that runs the compiled CLI in `dist/` |
 | `examples/` | Two versions of a small task-tracker API, for trying the tool |

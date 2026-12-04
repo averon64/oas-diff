@@ -20,7 +20,10 @@ export interface Change {
    * became required.
    */
   breaking: boolean;
-  /** What changed, as a phrase such as "required parameter `limit` (query)". */
+  /**
+   * What changed, as a phrase such as "required parameter `limit` (query)". Backticks mark code.
+   * Values from the spec never contain backticks, so they always come in pairs.
+   */
   details: string;
 }
 
@@ -163,7 +166,7 @@ function describeOperation(type: ChangeType, wholePath: boolean, operation: Oper
     notes.push('was deprecated');
   }
 
-  const summary = operation.summary ? ` "${operation.summary}"` : '';
+  const summary = operation.summary ? ` "${literal(String(operation.summary))}"` : '';
   return `operation${summary}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`;
 }
 
@@ -209,7 +212,7 @@ function diffParameters(
 
 /** For example ``parameter `limit` (query)``. */
 function describeParameter(parameter: Parameter): string {
-  return `parameter \`${parameter.name}\` (${parameter.in})`;
+  return `parameter \`${literal(parameter.name)}\` (${literal(parameter.in)})`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -238,13 +241,14 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
   for (const mediaType of sortedUnion(Object.keys(oldContent), Object.keys(newContent))) {
     const oldMedia = oldContent[mediaType];
     const newMedia = newContent[mediaType];
+    const name = literal(mediaType);
 
     if (!isRecord(newMedia)) {
-      record.removed(`request body media type \`${mediaType}\``);
+      record.removed(`request body media type \`${name}\``);
     } else if (!isRecord(oldMedia)) {
-      record.added(false, `request body media type \`${mediaType}\``);
+      record.added(false, `request body media type \`${name}\``);
     } else {
-      diffProperties(record, `${mediaType} request body`, oldMedia.schema, newMedia.schema);
+      diffProperties(record, `${name} request body`, oldMedia.schema, newMedia.schema);
     }
   }
 }
@@ -256,7 +260,7 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
 function diffProperties(record: Recorder, where: string, oldSchema: unknown, newSchema: unknown): void {
   const before = shapeOf(oldSchema);
   const after = shapeOf(newSchema);
-  const describe = (name: string): string => `property \`${name}\` (${where})`;
+  const describe = (name: string): string => `property \`${literal(name)}\` (${where})`;
 
   for (const name of sortedUnion(before.properties, after.properties, after.required)) {
     if (before.properties.has(name) && !after.properties.has(name)) {
@@ -309,4 +313,9 @@ function isParameter(value: unknown): value is Parameter {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/** Makes a value from the spec safe to put in `details`, where backticks mark code. */
+function literal(text: string): string {
+  return text.replaceAll('`', "'");
 }

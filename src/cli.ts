@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { Command, Option } from 'commander';
 
 import { diffPaths, type Change } from './diff.ts';
-import { formatTerminal } from './formatter.ts';
+import { formatMarkdown, formatTerminal } from './formatter.ts';
 import { loadSpec } from './load-spec.ts';
 
 interface CliOptions {
@@ -76,8 +76,7 @@ function render(changes: Change[], options: CliOptions): string {
       // Never write color codes into an --out file.
       return formatTerminal(changes, { color: options.out === undefined && stdoutSupportsColor() });
     case 'markdown':
-      // TODO: add a markdown formatter. Until then, print the raw changes as JSON.
-      return `${JSON.stringify(changes, null, 2)}\n`;
+      return formatMarkdown(changes);
   }
 }
 
