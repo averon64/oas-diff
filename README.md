@@ -2,7 +2,7 @@
 
 Compare two [OpenAPI](https://www.openapis.org/) v3 specs (JSON or YAML) and generate a human-readable changelog of what was added, removed, or changed.
 
-> **Status: early development.** oas-diff reports added and removed operations and, for operations in both specs, changes to their parameters and request body properties. It prints them as raw JSON. Responses and schema details such as types and constraints aren't compared yet, and the formatted changelog output (`markdown` and `terminal`) is not implemented.
+> **Status: early development.** oas-diff reports added and removed operations and, for operations in both specs, changes to their parameters and request body properties. Responses and schema details such as types and constraints aren't compared yet. The `terminal` output format is done; `markdown` isn't implemented yet and prints the raw changes as JSON for now.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ oas-diff <old-spec> <new-spec> [options]
 
 | Option | Description |
 | --- | --- |
-| `-f, --format <format>` | Output format: `terminal` (default) or `markdown` |
+| `-f, --format <format>` | Output format: `terminal` (default) or `markdown` (not implemented yet; prints raw JSON) |
 | `-o, --out <file>` | Write the output to a file instead of stdout |
 | `-V, --version` | Print the version |
 | `-h, --help` | Show help |
@@ -36,6 +36,7 @@ oas-diff <old-spec> <new-spec> [options]
 - `$ref`s are resolved before comparing. References to other files are resolved relative to the spec that contains them.
 - Paths that differ only in the names of their path parameters, such as `/tasks/{id}` and `/tasks/{taskId}`, are treated as the same endpoint.
 - Every removal is flagged as breaking. So is anything clients must now send: a new required parameter, request body or request body property, or an existing one that became required.
+- Terminal output is colored only when printed to a terminal that supports it, and never when written with `--out`. Set `NO_COLOR` to turn colors off, or `FORCE_COLOR=1` to force them on, for example when piping to `less -R`.
 
 The command exits with status `0` on success and `1` on any error, such as a missing file, an invalid spec, or bad arguments.
 
@@ -45,50 +46,24 @@ The command exits with status `0` on success and `1` on any error, such as a mis
 oas-diff examples/tasks-v1.yaml examples/tasks-v2.json
 ```
 
-```json
-[
-  {
-    "type": "ADDED",
-    "scope": "parameter",
-    "path": "/tasks",
-    "method": "GET",
-    "breaking": false,
-    "details": "Optional query parameter \"status\" added."
-  },
-  {
-    "type": "ADDED",
-    "scope": "requestBody",
-    "path": "/tasks",
-    "method": "POST",
-    "breaking": false,
-    "details": "Optional property \"dueDate\" added to the application/json request body."
-  },
-  {
-    "type": "ADDED",
-    "scope": "requestBody",
-    "path": "/tasks",
-    "method": "POST",
-    "breaking": false,
-    "details": "Optional property \"priority\" added to the application/json request body."
-  },
-  {
-    "type": "ADDED",
-    "scope": "operation",
-    "path": "/tasks/{taskId}",
-    "method": "PATCH",
-    "breaking": false,
-    "details": "New operation on an existing path. Summary: Update a task"
-  },
-  {
-    "type": "REMOVED",
-    "scope": "operation",
-    "path": "/users",
-    "method": "GET",
-    "breaking": true,
-    "details": "Path removed. Summary: List users"
-  }
-]
+```text
+GET /tasks
+  🟢 Added: parameter `status` (query)
+
+POST /tasks
+  🟢 Added: property `dueDate` (application/json request body)
+  🟢 Added: property `priority` (application/json request body)
+
+PATCH /tasks/{taskId}
+  🟢 Added: operation "Update a task"
+
+GET /users
+  🔴 Removed: operation "List users" (path removed)
+
+Summary: 4 additions, 1 removal, 1 breaking change.
 ```
+
+In a terminal the labels are colored too: green for additions, yellow for modifications, and red for removals and anything breaking.
 
 ## Development
 
@@ -104,6 +79,7 @@ node bin/cli.js examples/tasks-v1.yaml examples/tasks-v2.json
 | `src/cli.ts` | Command-line interface: arguments, options, and output |
 | `src/load-spec.ts` | Reads a spec file, parses YAML/JSON, and resolves `$ref`s |
 | `src/diff.ts` | Compares two loaded specs and lists the changes |
+| `src/formatter.ts` | Renders the changes for the terminal |
 | `test/` | Unit tests, run with Node's built-in test runner |
 | `bin/cli.js` | Executable entry point that runs the compiled CLI in `dist/` |
 | `examples/` | Two versions of a small task-tracker API, for trying the tool |

@@ -2,7 +2,7 @@ import type { OpenAPIV3, OpenAPIV3_1 } from 'openapi-types';
 
 import type { OpenApiDocument } from './load-spec.ts';
 
-export type ChangeType = 'ADDED' | 'REMOVED';
+export type ChangeType = 'ADDED' | 'MODIFIED' | 'REMOVED';
 
 /** What a change is about: a whole operation, one of its parameters, or its request body. */
 export type ChangeScope = 'operation' | 'parameter' | 'requestBody';
@@ -16,9 +16,11 @@ export interface Change {
   method: string;
   /**
    * Whether the change can break existing clients. Every removal is breaking, and so is anything
-   * clients must now send: a required parameter, request body or request body property.
+   * clients must now send: a new required parameter, request body or property, or one that
+   * became required.
    */
   breaking: boolean;
+  /** What changed, as a phrase such as "required parameter `limit` (query)". */
   details: string;
 }
 
@@ -40,6 +42,7 @@ interface PathPair {
 /** Records changes for one operation and scope. */
 interface Recorder {
   added(breaking: boolean, details: string): void;
+  modified(breaking: boolean, details: string): void;
   /** Removals are always breaking. */
   removed(details: string): void;
 }
@@ -52,11 +55,6 @@ interface Shape {
 
 /** The operation fields of a Path Item Object, in the order the OpenAPI spec lists them. */
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-
-const OPERATION_DETAILS = {
-  ADDED: { wholePath: 'New path.', operationOnly: 'New operation on an existing path.' },
-  REMOVED: { wholePath: 'Path removed.', operationOnly: 'Operation removed; the path still exists.' },
-} as const;
 
 /**
  * Compares the `paths` of two dereferenced OpenAPI 3.x documents (as returned by `loadSpec`).
@@ -109,6 +107,9 @@ function recorder(changes: Change[], path: string, method: string, scope: Change
     added(breaking, details) {
       changes.push({ type: 'ADDED', ...where, breaking, details });
     },
+    modified(breaking, details) {
+      changes.push({ type: 'MODIFIED', ...where, breaking, details });
+    },
     removed(details) {
       changes.push({ type: 'REMOVED', ...where, breaking: true, details });
     },
@@ -152,15 +153,18 @@ function toTemplate(path: string): string {
   return path.replace(/\{[^}]*\}/g, '{}');
 }
 
+/** For example `operation "List users" (path removed, was deprecated)`. */
 function describeOperation(type: ChangeType, wholePath: boolean, operation: Operation): string {
-  const details: string[] = [OPERATION_DETAILS[type][wholePath ? 'wholePath' : 'operationOnly']];
+  const notes: string[] = [];
+  if (wholePath) {
+    notes.push(type === 'ADDED' ? 'new path' : 'path removed');
+  }
   if (type === 'REMOVED' && operation.deprecated === true) {
-    details.push('It was already deprecated.');
+    notes.push('was deprecated');
   }
-  if (operation.summary) {
-    details.push(`Summary: ${operation.summary}`);
-  }
-  return details.join(' ');
+
+  const summary = operation.summary ? ` "${operation.summary}"` : '';
+  return `operation${summary}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -193,18 +197,19 @@ function diffParameters(
     const newParameter = after.get(key);
 
     if (oldParameter && !newParameter) {
-      record.removed(`${capitalize(describeParameter(oldParameter))} removed.`);
+      record.removed(describeParameter(oldParameter));
     } else if (newParameter && !oldParameter) {
       const required = newParameter.required === true;
-      record.added(required, `${required ? 'Required' : 'Optional'} ${describeParameter(newParameter)} added.`);
+      record.added(required, `${required ? 'required ' : ''}${describeParameter(newParameter)}`);
     } else if (newParameter?.required === true && oldParameter?.required !== true) {
-      record.added(true, `${capitalize(describeParameter(newParameter))} is now required.`);
+      record.modified(true, `${describeParameter(newParameter)} is now required`);
     }
   }
 }
 
+/** For example ``parameter `limit` (query)``. */
 function describeParameter(parameter: Parameter): string {
-  return `${parameter.in} parameter "${parameter.name}"`;
+  return `parameter \`${parameter.name}\` (${parameter.in})`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,17 +220,17 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
   const after = isRecord(newBody) ? newBody : undefined;
 
   if (!after) {
-    if (before) record.removed('Request body removed.');
+    if (before) record.removed('request body');
     return;
   }
   if (!before) {
     const required = after.required === true;
-    record.added(required, `${required ? 'Required' : 'Optional'} request body added.`);
+    record.added(required, required ? 'required request body' : 'request body');
     return;
   }
 
   if (after.required === true && before.required !== true) {
-    record.added(true, 'Request body is now required.');
+    record.modified(true, 'request body is now required');
   }
 
   const oldContent = isRecord(before.content) ? before.content : {};
@@ -235,28 +240,32 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
     const newMedia = newContent[mediaType];
 
     if (!isRecord(newMedia)) {
-      record.removed(`Request body no longer accepts ${mediaType}.`);
+      record.removed(`request body media type \`${mediaType}\``);
     } else if (!isRecord(oldMedia)) {
-      record.added(false, `Request body now also accepts ${mediaType}.`);
+      record.added(false, `request body media type \`${mediaType}\``);
     } else {
-      diffProperties(record, `the ${mediaType} request body`, oldMedia.schema, newMedia.schema);
+      diffProperties(record, `${mediaType} request body`, oldMedia.schema, newMedia.schema);
     }
   }
 }
 
-/** Compares the top-level properties of two schemas. `where` names the schema in details. */
+/**
+ * Compares the top-level properties of two schemas. `where` names the schema in details,
+ * for example "application/json request body".
+ */
 function diffProperties(record: Recorder, where: string, oldSchema: unknown, newSchema: unknown): void {
   const before = shapeOf(oldSchema);
   const after = shapeOf(newSchema);
+  const describe = (name: string): string => `property \`${name}\` (${where})`;
 
   for (const name of sortedUnion(before.properties, after.properties, after.required)) {
     if (before.properties.has(name) && !after.properties.has(name)) {
-      record.removed(`Property "${name}" removed from ${where}.`);
+      record.removed(describe(name));
     } else if (after.properties.has(name) && !before.properties.has(name)) {
       const required = after.required.has(name);
-      record.added(required, `${required ? 'Required' : 'Optional'} property "${name}" added to ${where}.`);
+      record.added(required, `${required ? 'required ' : ''}${describe(name)}`);
     } else if (after.required.has(name) && !before.required.has(name)) {
-      record.added(true, `Property "${name}" is now required in ${where}.`);
+      record.modified(true, `${describe(name)} is now required`);
     }
   }
 }
@@ -300,8 +309,4 @@ function isParameter(value: unknown): value is Parameter {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
