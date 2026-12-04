@@ -4,8 +4,8 @@ import type { OpenApiDocument } from './load-spec.ts';
 
 export type ChangeType = 'ADDED' | 'MODIFIED' | 'REMOVED';
 
-/** What a change is about: a whole operation, one of its parameters, or its request body. */
-export type ChangeScope = 'operation' | 'parameter' | 'requestBody';
+/** What a change is about: a whole operation, or its parameters, request body or responses. */
+export type ChangeScope = 'operation' | 'parameter' | 'requestBody' | 'response';
 
 export interface Change {
   type: ChangeType;
@@ -15,12 +15,15 @@ export interface Change {
   /** The HTTP method in upper case, e.g. `GET`. */
   method: string;
   /**
-   * Whether the change can break existing clients. Every removal is breaking, and so is anything
-   * clients must now send: a new required parameter, request body or property, or one that
-   * became required.
+   * Whether the change can break existing clients. Every removal is breaking except a response
+   * for a non-success status, which clients simply stop receiving. So is anything clients must
+   * now send: a new required parameter, request body or property, or one that became required.
    */
   breaking: boolean;
-  /** What changed, as a phrase such as "required parameter `limit` (query)". */
+  /**
+   * What changed, as a phrase such as "required parameter `limit` (query)". Backticks mark code.
+   * Values from the spec never contain backticks, so they always come in pairs.
+   */
   details: string;
 }
 
@@ -43,8 +46,8 @@ interface PathPair {
 interface Recorder {
   added(breaking: boolean, details: string): void;
   modified(breaking: boolean, details: string): void;
-  /** Removals are always breaking. */
-  removed(details: string): void;
+  /** Removals are breaking unless `breaking` is false. */
+  removed(details: string, breaking?: boolean): void;
 }
 
 /** The property names of an object schema, and the names it requires. */
@@ -92,12 +95,17 @@ export function diffPaths(oldSpec: OpenApiDocument, newSpec: OpenApiDocument): C
           oldOperation.requestBody,
           newOperation.requestBody,
         );
+        diffResponses(
+          recorder(changes, after.path, method, 'response'),
+          oldOperation.responses,
+          newOperation.responses,
+        );
       }
     }
   }
 
   // The sort is stable, so each path's changes stay in the order they were found: by method
-  // (in METHODS order), then parameters before the request body.
+  // (in METHODS order), then parameters, request body and responses.
   return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -110,8 +118,8 @@ function recorder(changes: Change[], path: string, method: string, scope: Change
     modified(breaking, details) {
       changes.push({ type: 'MODIFIED', ...where, breaking, details });
     },
-    removed(details) {
-      changes.push({ type: 'REMOVED', ...where, breaking: true, details });
+    removed(details, breaking = true) {
+      changes.push({ type: 'REMOVED', ...where, breaking, details });
     },
   };
 }
@@ -163,7 +171,7 @@ function describeOperation(type: ChangeType, wholePath: boolean, operation: Oper
     notes.push('was deprecated');
   }
 
-  const summary = operation.summary ? ` "${operation.summary}"` : '';
+  const summary = operation.summary ? ` "${literal(String(operation.summary))}"` : '';
   return `operation${summary}${notes.length > 0 ? ` (${notes.join(', ')})` : ''}`;
 }
 
@@ -209,7 +217,7 @@ function diffParameters(
 
 /** For example ``parameter `limit` (query)``. */
 function describeParameter(parameter: Parameter): string {
-  return `parameter \`${parameter.name}\` (${parameter.in})`;
+  return `parameter \`${literal(parameter.name)}\` (${literal(parameter.in)})`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -238,13 +246,14 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
   for (const mediaType of sortedUnion(Object.keys(oldContent), Object.keys(newContent))) {
     const oldMedia = oldContent[mediaType];
     const newMedia = newContent[mediaType];
+    const name = literal(mediaType);
 
     if (!isRecord(newMedia)) {
-      record.removed(`request body media type \`${mediaType}\``);
+      record.removed(`request body media type \`${name}\``);
     } else if (!isRecord(oldMedia)) {
-      record.added(false, `request body media type \`${mediaType}\``);
+      record.added(false, `request body media type \`${name}\``);
     } else {
-      diffProperties(record, `${mediaType} request body`, oldMedia.schema, newMedia.schema);
+      diffProperties(record, `${name} request body`, oldMedia.schema, newMedia.schema);
     }
   }
 }
@@ -256,7 +265,7 @@ function diffRequestBody(record: Recorder, oldBody: unknown, newBody: unknown): 
 function diffProperties(record: Recorder, where: string, oldSchema: unknown, newSchema: unknown): void {
   const before = shapeOf(oldSchema);
   const after = shapeOf(newSchema);
-  const describe = (name: string): string => `property \`${name}\` (${where})`;
+  const describe = (name: string): string => `property \`${literal(name)}\` (${where})`;
 
   for (const name of sortedUnion(before.properties, after.properties, after.required)) {
     if (before.properties.has(name) && !after.properties.has(name)) {
@@ -292,6 +301,35 @@ function shapeOf(schema: unknown): Shape {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Responses
+
+/**
+ * Compares response status codes. Removing a success status breaks clients that expect it.
+ * Removing any other status, such as an error, doesn't: clients just stop receiving it.
+ */
+function diffResponses(record: Recorder, oldResponses: unknown, newResponses: unknown): void {
+  const before = isRecord(oldResponses) ? oldResponses : {};
+  const after = isRecord(newResponses) ? newResponses : {};
+  const codes = sortedUnion(Object.keys(before), Object.keys(after)).filter(
+    (code) => !code.startsWith('x-'), // extensions, not status codes
+  );
+
+  for (const code of codes) {
+    const details = `response \`${literal(code)}\``;
+    if (!Object.hasOwn(after, code)) {
+      record.removed(details, isSuccessStatus(code));
+    } else if (!Object.hasOwn(before, code)) {
+      record.added(false, details);
+    }
+  }
+}
+
+/** `200`, `204` and the `2XX` range are success statuses; `404` and `default` are not. */
+function isSuccessStatus(code: string): boolean {
+  return /^2(\d\d|XX)$/i.test(code);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Helpers. The specs are dereferenced but not validated, so nested values are checked
 // before use rather than trusted to match their OpenAPI types.
 
@@ -309,4 +347,9 @@ function isParameter(value: unknown): value is Parameter {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/** Makes a value from the spec safe to put in `details`, where backticks mark code. */
+function literal(text: string): string {
+  return text.replaceAll('`', "'");
 }

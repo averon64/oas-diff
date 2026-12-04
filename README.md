@@ -1,22 +1,26 @@
 # oas-diff
 
-Compare two [OpenAPI](https://www.openapis.org/) v3 specs (JSON or YAML) and generate a human-readable changelog of what was added, removed, or changed.
+**Detect breaking changes between OpenAPI specs in seconds.**
 
-> **Status: early development.** oas-diff reports added and removed operations and, for operations in both specs, changes to their parameters and request body properties. Responses and schema details such as types and constraints aren't compared yet. The `terminal` output format is done; `markdown` isn't implemented yet and prints the raw changes as JSON for now.
+Compare two versions of an OpenAPI spec and see what changed in its endpoints, parameters, request bodies and response codes, with every change that can break existing clients flagged. Read the result in your terminal, or save it as a Markdown changelog for a pull request or release notes.
 
-## Requirements
-
-Node.js 22.19 or later.
+- **OpenAPI 3.0 and 3.1**, in YAML or JSON. The two specs don't need to use the same format.
+- **`$ref`s are resolved**, including references to other files.
+- **No false alarms for renamed path parameters**: `/books/{id}` and `/books/{bookId}` are the same endpoint.
 
 ## Installation
 
-oas-diff is not published to npm yet. To try it from a clone of this repository:
+```sh
+npm install -g oas-diff
+```
+
+Or run it without installing:
 
 ```sh
-npm install
-npm run build
-npm link   # puts the oas-diff command on your PATH
+npx oas-diff old.yaml new.yaml
 ```
+
+oas-diff needs Node.js 22.19 or later.
 
 ## Usage
 
@@ -26,64 +30,97 @@ oas-diff <old-spec> <new-spec> [options]
 
 | Option | Description |
 | --- | --- |
-| `-f, --format <format>` | Output format: `terminal` (default) or `markdown` (not implemented yet; prints raw JSON) |
+| `-f, --format <format>` | `terminal` (default) or `markdown` |
 | `-o, --out <file>` | Write the output to a file instead of stdout |
 | `-V, --version` | Print the version |
 | `-h, --help` | Show help |
 
-- Specs can be YAML or JSON, and the two files don't need to use the same format.
-- OpenAPI 3.0 and 3.1 are supported. Swagger 2.0 is not.
-- `$ref`s are resolved before comparing. References to other files are resolved relative to the spec that contains them.
-- Paths that differ only in the names of their path parameters, such as `/tasks/{id}` and `/tasks/{taskId}`, are treated as the same endpoint.
-- Every removal is flagged as breaking. So is anything clients must now send: a new required parameter, request body or request body property, or an existing one that became required.
-- Terminal output is colored only when printed to a terminal that supports it, and never when written with `--out`. Set `NO_COLOR` to turn colors off, or `FORCE_COLOR=1` to force them on, for example when piping to `less -R`.
+oas-diff exits with status `0` after a successful comparison, whether or not it found changes, and with `1` if it can't read a spec or the arguments are invalid.
 
-The command exits with status `0` on success and `1` on any error, such as a missing file, an invalid spec, or bad arguments.
+### Terminal output
 
-### Example
+The [`examples/`](examples) folder has two versions of a small bookstore API. Version 2 adds an endpoint, removes another, requires a new parameter, and stops `PUT /books/{bookId}` from creating books:
 
 ```sh
-oas-diff examples/tasks-v1.yaml examples/tasks-v2.json
+oas-diff examples/v1.yaml examples/v2.yaml
 ```
 
 ```text
-GET /tasks
-  🟢 Added: parameter `status` (query)
+GET /authors
+  🔴 Removed: operation "List authors" (path removed)
 
-POST /tasks
-  🟢 Added: property `dueDate` (application/json request body)
-  🟢 Added: property `priority` (application/json request body)
+GET /books
+  🔴 Added: required parameter `storeId` (query)
 
-PATCH /tasks/{taskId}
-  🟢 Added: operation "Update a task"
+PUT /books/{bookId}
+  🔴 Removed: response `201`
 
-GET /users
-  🔴 Removed: operation "List users" (path removed)
+GET /books/{bookId}/reviews
+  🟢 Added: operation "List reviews for a book" (new path)
 
-Summary: 4 additions, 1 removal, 1 breaking change.
+Summary: 2 additions, 2 removals, 3 breaking changes.
 ```
 
-In a terminal the labels are colored too: green for additions, yellow for modifications, and red for removals and anything breaking.
+In a terminal, the labels are colored: green for additions, yellow for modifications, and red for removals and anything breaking. Colors are left out when the output is piped or written with `--out`. Set `NO_COLOR` to turn them off, or `FORCE_COLOR=1` to force them on.
+
+### Markdown output
+
+```sh
+oas-diff examples/v1.yaml examples/v2.yaml --format markdown --out CHANGELOG.md
+```
+
+```markdown
+## 🚨 Breaking Changes
+
+- `GET /authors`: removed operation "List authors" (path removed)
+- `GET /books`: added required parameter `storeId` (query)
+- `PUT /books/{bookId}`: removed response `201`
+
+## 🆕 Additions
+
+- `GET /books`: required parameter `storeId` (query)
+- `GET /books/{bookId}/reviews`: operation "List reviews for a book" (new path)
+
+## 🗑️ Removals
+
+- `GET /authors`: operation "List authors" (path removed)
+- `PUT /books/{bookId}`: response `201`
+```
+
+Breaking changes are listed under **Breaking Changes** and again under their own kind. Empty sections are left out. Without `--out`, the Markdown goes to stdout.
+
+## What counts as breaking
+
+| Change | Breaking? |
+| --- | --- |
+| Endpoint, parameter, request body, media type or request body property removed | Yes |
+| Success response (`2xx`) removed | Yes |
+| Required parameter, request body or property added | Yes |
+| Parameter, request body or property made required | Yes |
+| Any other response removed, such as `404` or `default` | No |
+| Endpoint, response, media type, or optional parameter, request body or property added | No |
+
+oas-diff doesn't yet compare response bodies, or schema details such as types, enums and value limits.
 
 ## Development
 
 ```sh
+git clone https://github.com/averon64/oas-diff.git
+cd oas-diff
 npm install
-npm run build   # compiles src/ to dist/
-npm test        # type-checks, then runs the tests in test/
-node bin/cli.js examples/tasks-v1.yaml examples/tasks-v2.json
+npm run build   # compile src/ to dist/
+npm test        # type-check, then run the tests
+node bin/cli.js examples/v1.yaml examples/v2.yaml
 ```
 
 | Path | Contents |
 | --- | --- |
-| `src/cli.ts` | Command-line interface: arguments, options, and output |
-| `src/load-spec.ts` | Reads a spec file, parses YAML/JSON, and resolves `$ref`s |
-| `src/diff.ts` | Compares two loaded specs and lists the changes |
-| `src/formatter.ts` | Renders the changes for the terminal |
+| `src/cli.ts` | Command-line interface |
+| `src/load-spec.ts` | Reads a spec, parses YAML or JSON, and resolves `$ref`s |
+| `src/diff.ts` | Compares two specs and lists the changes |
+| `src/formatter.ts` | Renders the changes as terminal text or Markdown |
 | `test/` | Unit tests, run with Node's built-in test runner |
-| `bin/cli.js` | Executable entry point that runs the compiled CLI in `dist/` |
-| `examples/` | Two versions of a small task-tracker API, for trying the tool |
-| `dist/` | Compiled output, generated by `npm run build` |
+| `examples/` | Sample specs: `v1.yaml` and `v2.yaml`, plus `tasks-v1.yaml` and `tasks-v2.json`, which show a JSON spec and a `$ref` to another file |
 
 ## License
 
