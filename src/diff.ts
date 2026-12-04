@@ -4,8 +4,8 @@ import type { OpenApiDocument } from './load-spec.ts';
 
 export type ChangeType = 'ADDED' | 'MODIFIED' | 'REMOVED';
 
-/** What a change is about: a whole operation, one of its parameters, or its request body. */
-export type ChangeScope = 'operation' | 'parameter' | 'requestBody';
+/** What a change is about: a whole operation, or its parameters, request body or responses. */
+export type ChangeScope = 'operation' | 'parameter' | 'requestBody' | 'response';
 
 export interface Change {
   type: ChangeType;
@@ -15,9 +15,9 @@ export interface Change {
   /** The HTTP method in upper case, e.g. `GET`. */
   method: string;
   /**
-   * Whether the change can break existing clients. Every removal is breaking, and so is anything
-   * clients must now send: a new required parameter, request body or property, or one that
-   * became required.
+   * Whether the change can break existing clients. Every removal is breaking except a response
+   * for a non-success status, which clients simply stop receiving. So is anything clients must
+   * now send: a new required parameter, request body or property, or one that became required.
    */
   breaking: boolean;
   /**
@@ -46,8 +46,8 @@ interface PathPair {
 interface Recorder {
   added(breaking: boolean, details: string): void;
   modified(breaking: boolean, details: string): void;
-  /** Removals are always breaking. */
-  removed(details: string): void;
+  /** Removals are breaking unless `breaking` is false. */
+  removed(details: string, breaking?: boolean): void;
 }
 
 /** The property names of an object schema, and the names it requires. */
@@ -95,12 +95,17 @@ export function diffPaths(oldSpec: OpenApiDocument, newSpec: OpenApiDocument): C
           oldOperation.requestBody,
           newOperation.requestBody,
         );
+        diffResponses(
+          recorder(changes, after.path, method, 'response'),
+          oldOperation.responses,
+          newOperation.responses,
+        );
       }
     }
   }
 
   // The sort is stable, so each path's changes stay in the order they were found: by method
-  // (in METHODS order), then parameters before the request body.
+  // (in METHODS order), then parameters, request body and responses.
   return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -113,8 +118,8 @@ function recorder(changes: Change[], path: string, method: string, scope: Change
     modified(breaking, details) {
       changes.push({ type: 'MODIFIED', ...where, breaking, details });
     },
-    removed(details) {
-      changes.push({ type: 'REMOVED', ...where, breaking: true, details });
+    removed(details, breaking = true) {
+      changes.push({ type: 'REMOVED', ...where, breaking, details });
     },
   };
 }
@@ -293,6 +298,35 @@ function shapeOf(schema: unknown): Shape {
 
   visit(schema);
   return shape;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Responses
+
+/**
+ * Compares response status codes. Removing a success status breaks clients that expect it.
+ * Removing any other status, such as an error, doesn't: clients just stop receiving it.
+ */
+function diffResponses(record: Recorder, oldResponses: unknown, newResponses: unknown): void {
+  const before = isRecord(oldResponses) ? oldResponses : {};
+  const after = isRecord(newResponses) ? newResponses : {};
+  const codes = sortedUnion(Object.keys(before), Object.keys(after)).filter(
+    (code) => !code.startsWith('x-'), // extensions, not status codes
+  );
+
+  for (const code of codes) {
+    const details = `response \`${literal(code)}\``;
+    if (!Object.hasOwn(after, code)) {
+      record.removed(details, isSuccessStatus(code));
+    } else if (!Object.hasOwn(before, code)) {
+      record.added(false, details);
+    }
+  }
+}
+
+/** `200`, `204` and the `2XX` range are success statuses; `404` and `default` are not. */
+function isSuccessStatus(code: string): boolean {
+  return /^2(\d\d|XX)$/i.test(code);
 }
 
 // ---------------------------------------------------------------------------------------------
