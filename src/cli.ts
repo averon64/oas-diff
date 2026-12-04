@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 
 import { Command, Option } from 'commander';
 
+import { diffPaths } from './diff.js';
 import { loadSpec } from './load-spec.js';
 
 interface CliOptions {
@@ -53,8 +54,10 @@ Examples:
         ),
       ]);
 
-      // TODO: diff oldSpec against newSpec and render the changes as `options.format`.
-      const output = `Parsed successfully. Old API: ${oldSpec.info.title}, New API: ${newSpec.info.title}\n`;
+      const changes = diffPaths(oldSpec, newSpec);
+
+      // TODO: render the changes as `options.format`. For now, print them as raw JSON.
+      const output = `${JSON.stringify(changes, null, 2)}\n`;
 
       if (options.out === undefined) {
         process.stdout.write(output);
